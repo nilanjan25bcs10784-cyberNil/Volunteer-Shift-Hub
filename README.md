@@ -1,6 +1,6 @@
 # Volunteer Shift Hub
 
-Spring Boot Lab 02. A REST API for a directory of volunteer organizers and the shifts they list.
+Spring Boot Labs 02 and 03. A REST API for a directory of volunteer organizers and the shifts they list.
 Each shift belongs to one organizer, and an organizer can own many shifts.
 
 Built with Java 21+, Spring Boot 4.1.2, Spring Data JPA, Bean Validation, and H2.
@@ -37,28 +37,73 @@ The app uses H2, a relational database that runs inside the application, so ther
 | Method | Path | Success | Purpose |
 | --- | --- | --- | --- |
 | POST | `/api/profiles` | 201 | Create a profile |
-| GET | `/api/profiles` | 200 | List profiles |
+| GET | `/api/profiles?page=0&size=10` | 200 | List profiles |
 | GET | `/api/profiles/{id}` | 200 | Get one profile |
 | PUT | `/api/profiles/{id}` | 200 | Replace a profile |
 | PATCH | `/api/profiles/{id}` | 200 | Update some profile fields |
-| GET | `/api/profiles/search?tag=environment` | 200 | Find profiles by tag |
+| GET | `/api/profiles/search?tag=environment&page=0&size=10` | 200 | Find profiles by tag |
 | POST | `/api/listings` | 201 | Create a shift |
-| GET | `/api/listings` | 200 | List shifts |
+| GET | `/api/listings?page=0&size=10` | 200 | List shifts |
 | GET | `/api/listings/{id}` | 200 | Get one shift |
 | PUT | `/api/listings/{id}` | 200 | Replace a shift |
 | PATCH | `/api/listings/{id}` | 200 | Update some shift fields |
-| GET | `/api/listings/search?tag=cleanup` | 200 | Find shifts by tag |
-| GET | `/api/listings/by-owner/{ownerId}` | 200 | List one organizer's shifts |
+| GET | `/api/listings/search?tag=cleanup&page=0&size=10` | 200 | Find shifts by tag |
+| GET | `/api/listings/by-owner/{ownerId}?page=0&size=10` | 200 | List one organizer's shifts |
 
-| Error | When |
+## Paging
+
+The five collection routes (both lists, both searches, and shifts by owner) accept `page` (default 0, minimum 0)
+and `size` (default 10, from 1 to 100). Results are sorted by ID ascending, and the database does the paging.
+
+```json
+{
+  "content": [],
+  "page": 0,
+  "size": 10,
+  "totalElements": 0,
+  "totalPages": 0,
+  "first": true,
+  "last": true
+}
+```
+
+A page past the end returns `200` with empty `content` and the correct totals. An unknown owner is a `404`.
+
+## Validation
+
+| Data | Rule |
 | --- | --- |
-| 400 | Invalid or missing field, malformed JSON, non-numeric ID, missing or blank search tag |
-| 404 | The record or the owner does not exist |
+| Profile `name`, shift `title` | Required, 2 to 100 characters after trimming |
+| `email` | Required, valid format, at most 254 characters, unique in any case |
+| `description` | Required, 5 to 1000 characters after trimming |
+| `tags` | Required array of 0 to 10 tags, each 1 to 40 characters after trimming |
+| `ownerId` | Required, positive integer, and the profile must exist |
+| `id` and `ownerId` in the path | Positive integer |
+| Search `tag` | Required, 1 to 40 characters after trimming |
+
+## Errors
+
+`GlobalExceptionHandler` returns every error in one format. `errors` maps field or parameter names to messages,
+and is `{}` when the problem is not about one field.
+
+```json
+{
+  "status": 400,
+  "message": "Validation failed",
+  "path": "/api/profiles",
+  "errors": { "email": "must be a well-formed email address" }
+}
+```
+
+| Status | When |
+| --- | --- |
+| 400 | Invalid field, ID, tag, page or size; malformed JSON; wrong type; missing parameter |
+| 404 | The profile, shift, owner or route does not exist |
+| 405, 406, 415 | Unsupported method, response type or content type |
 | 409 | Another profile already uses the contact email |
+| 500 | Unexpected error. The cause is logged on the server and not shown to the client |
 
-A list or search with no matches returns `200` with `[]`.
-
-### Examples
+## Examples
 
 Create a profile with `POST /api/profiles`:
 
@@ -110,37 +155,36 @@ Change only the description with `PATCH /api/listings/1`. The other fields stay 
 - **Owner.** Shifts use `ownerId` instead of a nested profile. The service checks that the owner exists.
   PUT and PATCH can move a shift to another existing owner.
 - **PUT** needs every editable field. A missing field returns 400.
-- **PATCH** changes only the supplied fields. **An explicit `null` is treated the same as a missing field, so the
-  current value is kept.** Every field is required on the record, so there is no reason to clear one. A blank
-  string or an empty tag list returns 400.
-- **Tags** are trimmed, stored in lower case, and de-duplicated. At least one is required. Search matches the
+- **PATCH** changes only the supplied fields, and `{}` changes nothing. **An explicit `null` returns 400**, which
+  replaces the Lab 02 rule of ignoring it. `"tags": []` clears the tags. The patch DTOs are classes and not
+  records because Jackson calls a setter only for fields that were sent, which separates omitted from null.
+- **Tags** are trimmed, stored in lower case, and de-duplicated. Search matches the
   complete tag in any case, so `EnViRonment` finds `environment` but `environ` does not.
 - **Emails** are stored in lower case and are unique in any case. The service checks first, and the database
   constraint covers two requests arriving at the same moment.
-- **Errors** use `ResponseStatusException` and Spring Boot's default error body, because a global error handler
-  is outside this lab.
+- **Trimming** happens when a request DTO is built, so the length rules apply to the trimmed text.
+- **Page DTOs** are built from Spring's `Page` inside the service. With no matches, `first` and `last` are both
+  true on any page.
 
 ## Verification results
 
-Checked on 25 December 2026 with JDK 25 on Windows 11.
+Checked on 27 December 2026 with JDK 25 on Windows 11.
 
 | Check | Result |
 | --- | --- |
-| Automated tests (`mvnw test`) | 17 run, 0 failures |
-| Postman collection against the running app | 26 requests, 40 assertions, 0 failures |
-| Stop and restart the app, then compare the profile and shift lists | Identical |
+| Automated tests (`mvnw test`) | 80 run, 0 failures |
+| Postman collection against the running app | 53 requests, 121 assertions, 0 failures |
 
-| Lab requirement | Covered by |
+| Requirement | Covered by |
 | --- | --- |
-| Create, list, retrieve, replace, patch, search | Tests and Postman folders 1 and 2 |
-| GET returns only DTO fields | `readsReturnExactlyTheDtoFields` |
-| Records survive a restart | `RestartPersistenceTests` and the manual restart |
-| PATCH keeps other fields, null is ignored | `patchChangesOnlySuppliedFieldsAndIgnoresNull` |
-| Mixed-case search, each record once | `tagSearchIgnoresCaseMatchesWholeTagsAndReturnsEachRecordOnce` |
-| No results | `emptyResultsAreEmptyArrays` |
-| Invalid input | `invalidProfilesAreRejected`, `otherInvalidInputIsRejected`, `replaceNeedsEveryField` |
-| Missing record, unknown owner | `missingRecordsAndOwnersAreNotFound` |
-| Duplicate email | `duplicateEmailIsAConflictInAnyCase` |
+| Lab 02 requests still work | `VolunteerShiftHubApiTests`, Postman folders 1 and 2 |
+| Records survive a restart | `RestartPersistenceTests` |
+| Invalid POST, PUT and PATCH leave data unchanged | `Lab03ApiTests`, Postman folder 4 |
+| Invalid IDs, tags and paging | `Lab03ApiTests`, Postman folders 3 and 4 |
+| All five paged routes, empty and out-of-range pages | `Lab03ApiTests`, Postman folder 3 |
+| Missing records, duplicate email, malformed requests | `Lab03ApiTests`, Postman folder 4 |
+| Simultaneous duplicate emails create one profile | `simultaneousDuplicateEmailsCreateOneProfile` |
+| Unexpected exception returns a safe 500 | `UnexpectedErrorTests` |
 
 ### Postman
 

@@ -1,19 +1,19 @@
 package edu.sst.volunteershifthub.service;
 
 import edu.sst.volunteershifthub.dto.OrganizerProfileCreateRequest;
+import edu.sst.volunteershifthub.dto.OrganizerProfilePageResponse;
 import edu.sst.volunteershifthub.dto.OrganizerProfilePatchRequest;
 import edu.sst.volunteershifthub.dto.OrganizerProfileReplaceRequest;
 import edu.sst.volunteershifthub.dto.OrganizerProfileResponse;
 import edu.sst.volunteershifthub.entity.OrganizerProfile;
+import edu.sst.volunteershifthub.exception.DuplicateOrganizerProfileEmailException;
+import edu.sst.volunteershifthub.exception.OrganizerProfileNotFoundException;
 import edu.sst.volunteershifthub.repository.OrganizerProfileRepository;
-import java.util.List;
 import java.util.Locale;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.domain.Sort;
-import org.springframework.http.HttpStatus;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Transactional(readOnly = true)
@@ -29,15 +29,15 @@ public class OrganizerProfileService {
     public OrganizerProfileResponse create(OrganizerProfileCreateRequest request) {
         requireEmailAvailable(request.email(), null);
         OrganizerProfile profile = new OrganizerProfile();
-        profile.setName(request.name().trim());
+        profile.setName(request.name());
         profile.setEmail(normalizeEmail(request.email()));
-        profile.setDescription(request.description().trim());
+        profile.setDescription(request.description());
         profile.setTags(Tags.normalize(request.tags()));
         return save(profile);
     }
 
-    public List<OrganizerProfileResponse> findAll() {
-        return repository.findAll(Sort.by("id")).stream().map(this::toResponse).toList();
+    public OrganizerProfilePageResponse findAll(int page, int size) {
+        return toPageResponse(Paging.fetch(page, size, repository::findAll));
     }
 
     public OrganizerProfileResponse findById(Long id) {
@@ -48,9 +48,9 @@ public class OrganizerProfileService {
     public OrganizerProfileResponse replace(Long id, OrganizerProfileReplaceRequest request) {
         OrganizerProfile profile = getProfile(id);
         requireEmailAvailable(request.email(), id);
-        profile.setName(request.name().trim());
+        profile.setName(request.name());
         profile.setEmail(normalizeEmail(request.email()));
-        profile.setDescription(request.description().trim());
+        profile.setDescription(request.description());
         profile.setTags(Tags.normalize(request.tags()));
         return save(profile);
     }
@@ -58,29 +58,30 @@ public class OrganizerProfileService {
     @Transactional
     public OrganizerProfileResponse patch(Long id, OrganizerProfilePatchRequest request) {
         OrganizerProfile profile = getProfile(id);
-        if (request.email() != null) {
-            requireEmailAvailable(request.email(), id);
-            profile.setEmail(normalizeEmail(request.email()));
+        if (request.getEmail() != null) {
+            requireEmailAvailable(request.getEmail(), id);
+            profile.setEmail(normalizeEmail(request.getEmail()));
         }
-        if (request.name() != null) {
-            profile.setName(request.name().trim());
+        if (request.getName() != null) {
+            profile.setName(request.getName());
         }
-        if (request.description() != null) {
-            profile.setDescription(request.description().trim());
+        if (request.getDescription() != null) {
+            profile.setDescription(request.getDescription());
         }
-        if (request.tags() != null) {
-            profile.setTags(Tags.normalize(request.tags()));
+        if (request.getTags() != null) {
+            profile.setTags(Tags.normalize(request.getTags()));
         }
         return save(profile);
     }
 
-    public List<OrganizerProfileResponse> searchByTag(String tag) {
-        return repository.findDistinctByTag(Tags.requireSearchTag(tag)).stream().map(this::toResponse).toList();
+    public OrganizerProfilePageResponse searchByTag(String tag, int page, int size) {
+        String searchTag = Tags.normalize(tag);
+        return toPageResponse(Paging.fetch(page, size,
+                pageable -> repository.findDistinctByTag(searchTag, pageable)));
     }
 
     private OrganizerProfile getProfile(Long id) {
-        return repository.findById(id).orElseThrow(
-                () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Organizer profile " + id + " not found"));
+        return repository.findById(id).orElseThrow(() -> new OrganizerProfileNotFoundException(id));
     }
 
     /** A profile may keep its own email, so its own ID is not a conflict. */
@@ -88,7 +89,7 @@ public class OrganizerProfileService {
         repository.findByEmailIgnoreCase(email)
                 .filter(existing -> !existing.getId().equals(ownId))
                 .ifPresent(existing -> {
-                    throw emailConflict();
+                    throw new DuplicateOrganizerProfileEmailException(existing.getEmail());
                 });
     }
 
@@ -97,16 +98,23 @@ public class OrganizerProfileService {
             return toResponse(repository.saveAndFlush(profile));
         } catch (DataIntegrityViolationException e) {
             // Two requests can pass the check above together; the unique constraint stops the second.
-            throw emailConflict();
+            throw new DuplicateOrganizerProfileEmailException(profile.getEmail());
         }
-    }
-
-    private static ResponseStatusException emailConflict() {
-        return new ResponseStatusException(HttpStatus.CONFLICT, "Contact email is already in use");
     }
 
     private static String normalizeEmail(String email) {
         return email.toLowerCase(Locale.ROOT);
+    }
+
+    private OrganizerProfilePageResponse toPageResponse(Page<OrganizerProfile> page) {
+        return new OrganizerProfilePageResponse(
+                page.getContent().stream().map(this::toResponse).toList(),
+                page.getNumber(),
+                page.getSize(),
+                page.getTotalElements(),
+                page.getTotalPages(),
+                Paging.isFirst(page),
+                Paging.isLast(page));
     }
 
     private OrganizerProfileResponse toResponse(OrganizerProfile profile) {

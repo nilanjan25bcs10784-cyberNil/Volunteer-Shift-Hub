@@ -33,8 +33,10 @@ class RestartPersistenceTests {
                     profile.id()));
         }
         try (ConfigurableApplicationContext app = start()) {
-            assertThat(app.getBean(OrganizerProfileService.class).findAll()).containsExactly(profile);
-            assertThat(app.getBean(VolunteerShiftService.class).findByOwnerId(profile.id())).containsExactly(shift);
+            assertThat(app.getBean(OrganizerProfileService.class).findAll(0, 10).content())
+                    .containsExactly(profile);
+            assertThat(app.getBean(VolunteerShiftService.class).findByOwnerId(profile.id(), 0, 10).content())
+                    .containsExactly(shift);
         }
     }
 

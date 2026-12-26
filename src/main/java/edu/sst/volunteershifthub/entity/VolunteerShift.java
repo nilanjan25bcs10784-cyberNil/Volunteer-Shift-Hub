@@ -22,7 +22,7 @@ public class VolunteerShift {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, length = 120)
+    @Column(nullable = false, length = 100)
     private String title;
 
     /** The assignment and meeting details. */
@@ -31,7 +31,7 @@ public class VolunteerShift {
 
     @ElementCollection
     @CollectionTable(name = "volunteer_shift_tags", joinColumns = @JoinColumn(name = "shift_id"))
-    @Column(name = "tag", nullable = false, length = 50)
+    @Column(name = "tag", nullable = false, length = 40)
     private Set<String> tags = new HashSet<>();
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)

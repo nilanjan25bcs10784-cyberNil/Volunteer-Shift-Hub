@@ -53,14 +53,14 @@ class VolunteerShiftHubApiTests {
         long shift = createShift(owner);
 
         mvc.perform(get("/api/profiles/search").param("tag", "environment"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[*].id", contains((int) owner)));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[*].id", contains((int) owner)));
         mvc.perform(get("/api/listings/search").param("tag", "cleanup"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[*].id", contains((int) shift)));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[*].id", contains((int) shift)));
         mvc.perform(get("/api/listings/by-owner/{id}", owner))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].title").value("Riverside sorting shift"))
-                .andExpect(jsonPath("$[0].ownerId").value(owner));
+                .andExpect(jsonPath("$.content", hasSize(1)))
+                .andExpect(jsonPath("$.content[0].title").value("Riverside sorting shift"))
+                .andExpect(jsonPath("$.content[0].ownerId").value(owner));
     }
 
     @Test
@@ -79,17 +79,18 @@ class VolunteerShiftHubApiTests {
                          "description":"Saturday 09:00 at the east entrance","tags":["cleanup"],
                          "ownerId":%d}""".formatted(shift, owner),
                         org.springframework.test.json.JsonCompareMode.STRICT));
-        mvc.perform(get("/api/profiles")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)));
-        mvc.perform(get("/api/listings")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)));
+        mvc.perform(get("/api/profiles")).andExpect(status().isOk()).andExpect(jsonPath("$.content", hasSize(1)));
+        mvc.perform(get("/api/listings")).andExpect(status().isOk()).andExpect(jsonPath("$.content", hasSize(1)));
     }
 
     @Test
-    void emptyResultsAreEmptyArrays() throws Exception {
+    void emptyResultsAreEmptyPages() throws Exception {
         long owner = createProfile(PROFILE);
         for (String path : new String[] {"/api/listings", "/api/listings/by-owner/" + owner,
                 "/api/listings/search?tag=none", "/api/profiles/search?tag=none"}) {
-            mvc.perform(get(path)).andExpect(status().isOk()).andExpect(content().json("[]"))
-                    .andExpect(jsonPath("$", hasSize(0)));
+            mvc.perform(get(path)).andExpect(status().isOk()).andExpect(content().json("""
+                    {"content":[],"page":0,"size":10,"totalElements":0,"totalPages":0,"first":true,"last":true}""",
+                    org.springframework.test.json.JsonCompareMode.STRICT));
         }
     }
 
@@ -115,7 +116,7 @@ class VolunteerShiftHubApiTests {
                 .andExpect(jsonPath("$.tags", contains("food")))
                 .andExpect(jsonPath("$.ownerId").value(other));
         // The old tag is gone from the database, not only from the response.
-        mvc.perform(get("/api/listings/search").param("tag", "cleanup")).andExpect(jsonPath("$", hasSize(0)));
+        mvc.perform(get("/api/listings/search").param("tag", "cleanup")).andExpect(jsonPath("$.content", hasSize(0)));
     }
 
     @Test
@@ -127,11 +128,11 @@ class VolunteerShiftHubApiTests {
     }
 
     @Test
-    void patchChangesOnlySuppliedFieldsAndIgnoresNull() throws Exception {
+    void patchChangesOnlySuppliedFields() throws Exception {
         long owner = createProfile(PROFILE);
         long shift = createShift(owner);
 
-        send(patch("/api/profiles/{id}", owner), "{\"description\":\"Updated\",\"name\":null,\"tags\":null}")
+        send(patch("/api/profiles/{id}", owner), "{\"description\":\"Updated\"}")
                 .andExpect(status().isOk());
         mvc.perform(get("/api/profiles/{id}", owner))
                 .andExpect(jsonPath("$.description").value("Updated"))
@@ -139,7 +140,7 @@ class VolunteerShiftHubApiTests {
                 .andExpect(jsonPath("$.email").value("river-team@example.test"))
                 .andExpect(jsonPath("$.tags", contains("environment")));
 
-        send(patch("/api/listings/{id}", shift), "{\"title\":\"Updated\",\"ownerId\":null}")
+        send(patch("/api/listings/{id}", shift), "{\"title\":\"Updated\"}")
                 .andExpect(status().isOk());
         mvc.perform(get("/api/listings/{id}", shift))
                 .andExpect(jsonPath("$.title").value("Updated"))
@@ -151,12 +152,12 @@ class VolunteerShiftHubApiTests {
     @Test
     void tagSearchIgnoresCaseMatchesWholeTagsAndReturnsEachRecordOnce() throws Exception {
         createProfile("""
-                {"name":"A","email":"a@example.test","description":"d","tags":["Environment","ENVIRONMENT","parks"]}""");
+                {"name":"Parks","email":"a@example.test","description":"Parks group","tags":["Environment","ENVIRONMENT","parks"]}""");
         mvc.perform(get("/api/profiles/search").param("tag", "eNvIrOnMeNt"))
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].tags", contains("environment", "parks")));
-        mvc.perform(get("/api/profiles/search").param("tag", "environ")).andExpect(jsonPath("$", hasSize(0)));
-        mvc.perform(get("/api/profiles/search").param("tag", "%")).andExpect(jsonPath("$", hasSize(0)));
+                .andExpect(jsonPath("$.content", hasSize(1)))
+                .andExpect(jsonPath("$.content[0].tags", contains("environment", "parks")));
+        mvc.perform(get("/api/profiles/search").param("tag", "environ")).andExpect(jsonPath("$.content", hasSize(0)));
+        mvc.perform(get("/api/profiles/search").param("tag", "%")).andExpect(jsonPath("$.content", hasSize(0)));
     }
 
     @Test
@@ -178,10 +179,9 @@ class VolunteerShiftHubApiTests {
     @ValueSource(strings = {
             "{}",
             "not json",
-            "{\"name\":\" \",\"email\":\"a@example.test\",\"description\":\"d\",\"tags\":[\"t\"]}",
-            "{\"name\":\"n\",\"email\":\"not-an-email\",\"description\":\"d\",\"tags\":[\"t\"]}",
-            "{\"name\":\"n\",\"email\":\"a@example.test\",\"description\":\"d\",\"tags\":[]}",
-            "{\"name\":\"n\",\"email\":\"a@example.test\",\"description\":\"d\",\"tags\":[\" \"]}"})
+            "{\"name\":\" \",\"email\":\"a@example.test\",\"description\":\"Valid text\",\"tags\":[\"t\"]}",
+            "{\"name\":\"Valid name\",\"email\":\"not-an-email\",\"description\":\"Valid text\",\"tags\":[\"t\"]}",
+            "{\"name\":\"Valid name\",\"email\":\"a@example.test\",\"description\":\"Valid text\",\"tags\":[\" \"]}"})
     void invalidProfilesAreRejected(String body) throws Exception {
         send(post("/api/profiles"), body).andExpect(status().isBadRequest());
         assertThat(profiles.count()).isZero();
@@ -191,10 +191,10 @@ class VolunteerShiftHubApiTests {
     void otherInvalidInputIsRejected() throws Exception {
         long owner = createProfile(PROFILE);
         long shift = createShift(owner);
-        send(post("/api/listings"), "{\"title\":\"t\",\"description\":\"d\",\"tags\":[\"t\"]}")
+        send(post("/api/listings"), "{\"title\":\"Valid title\",\"description\":\"Valid text\",\"tags\":[\"t\"]}")
                 .andExpect(status().isBadRequest());
         send(patch("/api/profiles/{id}", owner), "{\"name\":\" \"}").andExpect(status().isBadRequest());
-        send(patch("/api/listings/{id}", shift), "{\"tags\":[]}").andExpect(status().isBadRequest());
+        send(patch("/api/listings/{id}", shift), "{\"tags\":null}").andExpect(status().isBadRequest());
         for (String path : new String[] {"/api/profiles/abc", "/api/listings/abc", "/api/profiles/search",
                 "/api/listings/search", "/api/profiles/search?tag=", "/api/listings/search?tag="}) {
             mvc.perform(get(path)).andExpect(status().isBadRequest());
@@ -205,7 +205,7 @@ class VolunteerShiftHubApiTests {
     void missingRecordsAndOwnersAreNotFound() throws Exception {
         long owner = createProfile(PROFILE);
         long shift = createShift(owner);
-        String unknownOwner = "{\"title\":\"t\",\"description\":\"d\",\"tags\":[\"t\"],\"ownerId\":999999}";
+        String unknownOwner = "{\"title\":\"Valid title\",\"description\":\"Valid text\",\"tags\":[\"t\"],\"ownerId\":999999}";
 
         for (String path : new String[] {"/api/profiles/999999", "/api/listings/999999",
                 "/api/listings/by-owner/999999"}) {
@@ -231,7 +231,7 @@ class VolunteerShiftHubApiTests {
     }
 
     private static String profile(String name, String email) {
-        return "{\"name\":\"%s\",\"email\":\"%s\",\"description\":\"d\",\"tags\":[\"t\"]}".formatted(name, email);
+        return "{\"name\":\"%s\",\"email\":\"%s\",\"description\":\"Valid text\",\"tags\":[\"t\"]}".formatted(name, email);
     }
 
     private ResultActions send(MockHttpServletRequestBuilder request, String json) throws Exception {

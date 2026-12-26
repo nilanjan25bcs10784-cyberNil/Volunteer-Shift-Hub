@@ -2,13 +2,19 @@ package edu.sst.volunteershifthub.dto;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 
 public record OrganizerProfileCreateRequest(
-        @NotBlank @Size(max = 120) String name,
+        @NotBlank @Size(min = 2, max = 100) String name,
         @NotBlank @Email @Size(max = 254) String email,
-        @NotBlank @Size(max = 1000) String description,
-        @NotEmpty List<@NotBlank @Size(max = 50) String> tags) {
+        @NotBlank @Size(min = 5, max = 1000) String description,
+        @NotNull @Size(max = 10) List<@NotBlank @Size(max = 40) String> tags) {
+
+    public OrganizerProfileCreateRequest {
+        name = Trim.text(name);
+        description = Trim.text(description);
+        tags = Trim.all(tags);
+    }
 }
